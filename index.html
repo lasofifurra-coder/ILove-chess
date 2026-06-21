@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>iLove Chess - Edición Premium</title>
+    
+    <!-- PWA Manifest -->
+    <link rel="manifest" href='data:application/json,{"name":"iLove Chess","short_name":"iLove Chess","start_url":".","display":"standalone","background_color":"#fdf6e3","theme_color":"#fdf6e3","icons":[{"src":"https://placehold.co/192x192/fbcfe8/white?text=iL","sizes":"192x192","type":"image/png"}]}'>
+    <meta name="theme-color" content="#fdf6e3">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Quicksand:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body { font-family: 'Quicksand', sans-serif; background-color: #fdf6e3; }
+        .glass { background: rgba(255, 255, 255, 0.6); backdrop-filter: blur(10px); }
+        .board-cell { aspect-ratio: 1/1; display: flex; align-items: center; justify-content: center; position: relative; transition: all 0.2s; }
+        .piece { font-size: 2rem; cursor: pointer; transition: transform 0.2s; user-select: none; }
+        .piece:hover { transform: scale(1.1); }
+        .valid-move::after { content: ''; width: 12px; height: 12px; background: #fda4af; border-radius: 50%; opacity: 0.6; }
+        .selected { background-color: #fbcfe8 !important; }
+        .captured-piece { font-size: 1.2rem; margin: 2px; }
+    </style>
+</head>
+<body class="min-h-screen p-4 flex flex-col items-center justify-center">
+
+    <header class="mb-6 text-center">
+        <h1 class="text-4xl font-bold text-stone-700">iLove Chess</h1>
+        <p class="text-pink-400 italic font-semibold">Un momento de paz para tu mente</p>
+    </header>
+
+    <div class="max-w-lg w-full glass p-6 rounded-3xl shadow-2xl border border-white/50">
+        
+        <div class="flex justify-between items-center mb-6">
+            <button id="installBtn" class="hidden text-xs bg-pink-100 text-pink-600 px-4 py-2 rounded-full font-bold shadow-sm hover:bg-pink-200 transition">Instalar App</button>
+            <div class="flex items-center gap-2">
+                <span class="text-sm font-bold text-stone-600">IA:</span>
+                <input type="checkbox" id="aiToggle" class="hidden" onchange="toggleAI()">
+                <label for="aiToggle" id="aiLabel" class="w-12 h-6 bg-stone-200 rounded-full cursor-pointer relative p-1 transition-all">
+                    <div id="aiToggleThumb" class="w-4 h-4 bg-white rounded-full transition-all"></div>
+                </label>
+            </div>
+        </div>
+
+        <div id="chessboard" class="grid grid-cols-8 gap-0 rounded-2xl overflow-hidden bg-[#e5d6c4] shadow-inner border-4 border-stone-200"></div>
+        
+        <div class="mt-6 flex gap-3">
+            <button onclick="undoMove()" class="flex-1 py-3 bg-white rounded-2xl text-stone-600 font-bold hover:bg-pink-50 shadow-sm transition">Oops!</button>
+            <button onclick="resetGame()" class="flex-1 py-3 bg-white rounded-2xl text-stone-600 font-bold hover:bg-pink-50 shadow-sm transition">Reiniciar</button>
+        </div>
+    </div>
+
+    <script>
+        const game = new Chess();
+        const boardElement = document.getElementById('chessboard');
+        let selectedSquare = null;
+        let isProcessing = false;
+        let isAImode = false;
+
+        const pieceMap = {
+            'w': { 'p': '♙', 'r': '♖', 'n': '♘', 'b': '♗', 'q': '♕', 'k': '♔' },
+            'b': { 'p': '♟', 'r': '♜', 'n': '♞', 'b': '♝', 'q': '♛', 'k': '♚' }
+        };
+
+        // PWA Installation Logic
+        let deferredPrompt;
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            deferredPrompt = e;
+            document.getElementById('installBtn').classList.remove('hidden');
+        });
+
+        document.getElementById('installBtn').addEventListener('click', () => {
+            if (deferredPrompt) {
+                deferredPrompt.prompt();
+                deferredPrompt.userChoice.then(() => document.getElementById('installBtn').classList.add('hidden'));
+            }
+        });
+
+        function renderBoard() {
+            boardElement.innerHTML = '';
+            const board = game.board();
+
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const square = String.fromCharCode(97 + c) + (8 - r);
+                    const piece = board[r][c];
+                    const isDark = (r + c) % 2 !== 0;
+                    
+                    const cell = document.createElement('div');
+                    cell.className = `board-cell ${isDark ? 'bg-[#c5b199]' : 'bg-[#e5d6c4]'}`;
+                    if (selectedSquare === square) cell.classList.add('selected');
+                    
+                    if (piece) {
+                        cell.innerHTML = `<span class="piece ${piece.color === 'w' ? 'text-pink-600' : 'text-stone-800'}">${pieceMap[piece.color][piece.type]}</span>`;
+                    }
+
+                    cell.onclick = () => handleCellClick(square);
+                    boardElement.appendChild(cell);
+                }
+            }
+        }
+
+        async function handleCellClick(square) {
+            if (isProcessing) return;
+
+            if (selectedSquare) {
+                const move = game.move({ from: selectedSquare, to: square, promotion: 'q' });
+                if (move) {
+                    selectedSquare = null;
+                    renderBoard();
+                    if (isAImode && !game.game_over()) {
+                        isProcessing = true;
+                        setTimeout(makeAIMove, 500);
+                    }
+                } else {
+                    const piece = game.get(square);
+                    selectedSquare = (piece && piece.color === game.turn()) ? square : null;
+                    renderBoard();
+                }
+            } else {
+                const piece = game.get(square);
+                if (piece && piece.color === game.turn()) {
+                    selectedSquare = square;
+                    renderBoard();
+                }
+            }
+        }
+
+        function makeAIMove() {
+            const moves = game.moves({ verbose: true });
+            if (moves.length > 0) {
+                const move = moves[Math.floor(Math.random() * moves.length)];
+                game.move(move);
+                renderBoard();
+            }
+            isProcessing = false;
+        }
+
+        function undoMove() {
+            game.undo();
+            if (isAImode) game.undo();
+            renderBoard();
+        }
+
+        function resetGame() {
+            game.reset();
+            renderBoard();
+        }
+
+        function toggleAI() {
+            isAImode = document.getElementById('aiToggle').checked;
+            const thumb = document.getElementById('aiToggleThumb');
+            const label = document.getElementById('aiLabel');
+            thumb.style.transform = isAImode ? 'translateX(24px)' : 'translateX(0)';
+            label.className = isAImode ? 'w-12 h-6 bg-pink-400 rounded-full cursor-pointer relative p-1 transition-all' : 'w-12 h-6 bg-stone-200 rounded-full cursor-pointer relative p-1 transition-all';
+            resetGame();
+        }
+
+        renderBoard();
+    </script>
+</body>
+</html>
